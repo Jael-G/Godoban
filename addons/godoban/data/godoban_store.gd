@@ -15,6 +15,12 @@ signal board_import_rejected
 ## The target board's file is gone (deleted/removed) while switching to it; the
 ## dead entry was dropped from the registry. UI should inform the user.
 signal board_missing(board_id: String, board_name: String)
+## The current board's file was changed by another program (a script, an AI agent, git) and
+## the board was re-read from it. `changed` is emitted too, so views rebuild as usual.
+signal reloaded_from_disk
+## Saving would have overwritten a version of the file another program wrote since we last
+## read it. That version was kept at `backup_path` before saving ours.
+signal save_conflict(backup_path: String)
 ## A board was renamed; `board_name` is the new name. Views that surface the name (e.g.
 ## the current-board chip) should refresh to the new value.
 signal board_renamed(board_id: String, board_name: String)
@@ -32,6 +38,9 @@ var board_name := ""
 var registry: Array = []
 var current_id := ""
 var _timer: SceneTreeTimer = null
+## MD5 of the current board's file as we last read or wrote it ("" = unknown). A different
+## hash on disk means another program wrote the file.
+var _disk_md5 := ""
 
 
 func _init() -> void:
@@ -68,6 +77,7 @@ func _load_current() -> void:
 		board = Model.Board.new()
 		board_path = ""
 		board_name = ""
+		_disk_md5 = ""
 		return
 	board_path = String(entry["path"])
 	board_name = String(entry["name"])
@@ -78,6 +88,34 @@ func _load_current() -> void:
 	if board.name == "":
 		board.name = board_name
 	board_name = board.name
+	_disk_md5 = _file_md5(board_path)
+
+
+## True while an edit is waiting for its debounced save.
+func has_pending_save() -> bool:
+	return _timer != null and _timer.time_left > 0.0
+
+
+## Re-read the current board if another program changed its file since we last read or wrote
+## it. Skipped while one of our own edits waits to be saved (that save then keeps the other
+## version as a backup, see `save_conflict`). Returns true if the board was reloaded.
+func reload_if_changed_on_disk() -> bool:
+	if board_path == "" or has_pending_save():
+		return false
+	var md5 := _file_md5(board_path)
+	if md5 == "" or md5 == _disk_md5:
+		return false
+	var data = _read_json(board_path)
+	if not data is Dictionary:
+		return false  # half-written or invalid JSON: look again on the next check
+	board = Model.Board.from_dict(data)
+	if board.name == "":
+		board.name = board_name
+	board_name = board.name
+	_disk_md5 = md5
+	changed.emit()
+	reloaded_from_disk.emit()
+	return true
 
 
 func save_now() -> void:
@@ -149,6 +187,7 @@ func switch_board(id: String) -> bool:
 	if board.name == "":
 		board.name = board_name
 	board_name = board.name
+	_disk_md5 = _file_md5(board_path)
 	save_registry()
 	board_switched.emit(current_id)
 	changed.emit()
@@ -174,6 +213,7 @@ func create_board(name: String) -> String:
 	board = b
 	board_path = path
 	board_name = b.name
+	_disk_md5 = _file_md5(board_path)
 	board_switched.emit(current_id)
 	changed.emit()
 	return id
@@ -200,6 +240,7 @@ func import_board(path: String) -> String:
 	board = b
 	board_path = path
 	board_name = b.name
+	_disk_md5 = _file_md5(board_path)
 	board_switched.emit(current_id)
 	changed.emit()
 	return id
@@ -306,12 +347,35 @@ func _registry_entry(id: String) -> Dictionary:
 # --- helpers -------------------------------------------------------------------
 
 func _write_board_to_path(b: Model.Board, path: String) -> void:
+	var is_current := path == board_path
+	if is_current and _disk_md5 != "":
+		var md5 := _file_md5(path)
+		if md5 != "" and md5 != _disk_md5:
+			_keep_conflict_copy(path)
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
 		push_error("Godoban: cannot write %s (%s)" % [path, error_string(FileAccess.get_open_error())])
 		return
 	f.store_string(JSON.stringify(b.to_dict(), "  ", false))
 	f.close()
+	if is_current:
+		_disk_md5 = _file_md5(path)
+
+
+## Copy the file another program wrote next to it before our save replaces it, so no edit
+## is lost silently when both sides changed the board at once.
+func _keep_conflict_copy(path: String) -> void:
+	var backup := "%s.conflict-%d.json" % [path.get_basename(), _now()]
+	var err := DirAccess.copy_absolute(ProjectSettings.globalize_path(path), ProjectSettings.globalize_path(backup))
+	if err != OK:
+		push_error("Godoban: cannot back up %s before saving (%s)" % [path, error_string(err)])
+		return
+	push_warning("Godoban: %s was changed outside the editor while you edited it. The other version was kept at %s." % [path, backup])
+	save_conflict.emit(backup)
+
+
+func _file_md5(path: String) -> String:
+	return FileAccess.get_md5(path) if path != "" and FileAccess.file_exists(path) else ""
 
 
 ## Canonical absolute path for a file ("res://"/"user://" → OS path, `..`/`.` folded),
