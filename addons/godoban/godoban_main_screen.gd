@@ -54,6 +54,9 @@ var _tabs: Dictionary = {}
 var _content: Control
 var _empty_state: Control
 var _active_tab := "board"
+## How often to look for changes other programs (scripts, AI agents, git) made to the board file.
+const DISK_CHECK_SEC := 1.0
+var _disk_timer: Timer
 ## The card context menu that is up, or `null` when none is — never more than one at a time. Its
 ## counterpart `_card_menu_task` is the task it is *for*, which is what tells a right-click on the
 ## card the menu is already on from a right-click somewhere else. It outlives the menu (a dismissed
@@ -84,6 +87,25 @@ func _ready() -> void:
 	# long as the tab is.
 	set_process(true)
 	set_process_input(true)
+	_disk_timer = Timer.new()
+	_disk_timer.wait_time = DISK_CHECK_SEC
+	_disk_timer.autostart = true
+	_disk_timer.timeout.connect(_check_disk)
+	add_child(_disk_timer)
+	store.save_conflict.connect(func(backup: String) -> void:
+		show_message("The board file was changed outside the editor while you edited it. Your version was saved; the other one was kept at %s." % backup))
+
+
+## Pick up edits other programs made to the board file. Waits while a task, epic or tag
+## window or a card menu is open, or a card is being dragged, so the board never changes
+## under an edit.
+func _check_disk() -> void:
+	for overlay in [editor, task_view, epic_dialog, tags_dialog, board_switcher, _message_box]:
+		if overlay != null and overlay.visible:
+			return
+	if _card_menu != null or get_viewport().gui_is_dragging():
+		return
+	store.reload_if_changed_on_disk()
 
 
 ## Builds the task view, the task editor + dialogs once; they persist across chrome rebuilds so an

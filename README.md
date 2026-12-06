@@ -268,6 +268,13 @@ Godoban is a self-contained editor plugin. You can drop it straight into any God
 - **Removing a board from the list only unregisters it — Godoban never deletes the underlying file.** To permanently delete a board, remove its file yourself; the board then just stops showing on the list.
 - A board's tasks are stored in its `tasks` array **in your manual column order**, so dragging a card shows up as an ordinary git-diffable change — hand-edit the array and the board follows.
 - The JSON is **git-diffable** and easy to hand-edit or move between machines.
+- **Edits made outside the editor show up live.** The open board checks its file about once a second
+  and re-reads it when another program changed it — a script, a teammate's `git pull`, or an AI
+  coding agent keeping its own tasks on the board. It waits while a task, epic or tag window or a card
+  menu is open, or a card is being dragged, so nothing changes under an edit.
+- **Nothing is overwritten silently.** If the file changed while you were editing, your save still
+  goes through, and the other version is kept next to it as `<board>.conflict-<timestamp>.json`, with
+  a message telling you where.
 - A board file with no `"name"` field is imported as **"My Board"**; rename it anytime with the pencil on its row in the switcher.
 
 ---

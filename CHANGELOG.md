@@ -3,6 +3,19 @@
 All notable changes to this project will be documented in this file.
 
 
+## [Unreleased]
+
+### Added
+
+- **The board picks up edits made outside the editor.** The open board checks its JSON file about
+  once a second and re-reads it when another program changed it (a script, `git pull`, an AI coding
+  agent). It holds off while a task, epic or tag window or a card menu is open, or a card is being
+  dragged, and while one of your own edits is still waiting for its debounced save.
+- **A save never silently overwrites someone else's change.** If the file changed on disk since the
+  board last read or wrote it, the other version is copied to `<board>.conflict-<timestamp>.json`
+  before your edit is saved, and a message says where it went.
+
+
 ## [1.8.0] - 2026-09-15
 
 ### Added
